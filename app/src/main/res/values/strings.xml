@@ -33,4 +33,6 @@
     <string name="sort_by_title">By title (A-Z)</string>
     <string name="settings_saved_automatically">Your choice is saved automatically.</string>
     <string name="back">Back</string>
+    <string name="open_flutter_dashboard">Open Flutter Dashboard</string>
+    <string name="flutter_app_not_found">Flutter dashboard app is not installed.</string>
 </resources>
