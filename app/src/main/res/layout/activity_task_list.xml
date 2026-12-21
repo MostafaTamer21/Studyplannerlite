@@ -58,6 +58,13 @@
     </FrameLayout>
 
     <Button
+        android:id="@+id/openDashboardButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/open_flutter_dashboard" />
+
+    <Button
         android:id="@+id/addTaskButton"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

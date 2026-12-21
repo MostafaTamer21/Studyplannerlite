@@ -1,5 +1,6 @@
 package com.example.studyplannerlite.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -19,6 +20,7 @@ import com.example.studyplannerlite.util.ShareHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 
 class TaskListActivity : AppCompatActivity() {
     private lateinit var taskDao: TaskDao
@@ -40,6 +42,7 @@ class TaskListActivity : AppCompatActivity() {
         emptyText = findViewById(R.id.emptyText)
         val addTaskButton = findViewById<Button>(R.id.addTaskButton)
         val settingsButton = findViewById<Button>(R.id.settingsButton)
+        val openDashboardButton = findViewById<Button>(R.id.openDashboardButton)
 
         adapter = TaskAdapter(
             context = this,
@@ -62,6 +65,9 @@ class TaskListActivity : AppCompatActivity() {
         settingsButton.setOnClickListener {
             val intent = Intent(this, SettingsActivity::class.java)
             startActivity(intent)
+        }
+        openDashboardButton.setOnClickListener {
+            openFlutterDashboard()
         }
     }
 
@@ -121,5 +127,75 @@ class TaskListActivity : AppCompatActivity() {
                 loadTasks()
             }
         }
+    }
+
+    private fun openFlutterDashboard() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val tasks = taskDao.getAllTasks()
+            val stats = calculateDashboardStats(tasks)
+            withContext(Dispatchers.Main) {
+                launchFlutterDashboard(stats)
+            }
+        }
+    }
+
+    private fun calculateDashboardStats(tasks: List<Task>): DashboardStats {
+        val todayStart = startOfToday()
+        val total = tasks.size
+        val completed = tasks.count { it.isDone }
+        val pending = total - completed
+        val dueToday = tasks.count { !it.isDone && it.deadline == todayStart }
+        val overdue = tasks.count { !it.isDone && it.deadline < todayStart }
+        return DashboardStats(
+            total = total,
+            completed = completed,
+            pending = pending,
+            dueToday = dueToday,
+            overdue = overdue
+        )
+    }
+
+    private fun launchFlutterDashboard(stats: DashboardStats) {
+        val launchIntent = packageManager.getLaunchIntentForPackage(FLUTTER_PACKAGE)
+        if (launchIntent == null) {
+            Toast.makeText(this, R.string.flutter_app_not_found, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        launchIntent.putExtra(EXTRA_TOTAL_TASKS, stats.total)
+        launchIntent.putExtra(EXTRA_COMPLETED_TASKS, stats.completed)
+        launchIntent.putExtra(EXTRA_PENDING_TASKS, stats.pending)
+        launchIntent.putExtra(EXTRA_DUE_TODAY_TASKS, stats.dueToday)
+        launchIntent.putExtra(EXTRA_OVERDUE_TASKS, stats.overdue)
+
+        try {
+            startActivity(launchIntent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.flutter_app_not_found, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startOfToday(): Long = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    private data class DashboardStats(
+        val total: Int,
+        val completed: Int,
+        val pending: Int,
+        val dueToday: Int,
+        val overdue: Int
+    )
+
+    companion object {
+        private const val FLUTTER_PACKAGE = "com.example.study_planner_flutter"
+        private const val EXTRA_TOTAL_TASKS = "total_tasks"
+        private const val EXTRA_COMPLETED_TASKS = "completed_tasks"
+        private const val EXTRA_PENDING_TASKS = "pending_tasks"
+        private const val EXTRA_DUE_TODAY_TASKS = "due_today_tasks"
+        private const val EXTRA_OVERDUE_TASKS = "overdue_tasks"
     }
 }
