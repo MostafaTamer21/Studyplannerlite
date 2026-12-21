@@ -1,6 +1,5 @@
 package com.example.studyplannerlite.ui
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -23,11 +22,13 @@ import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 class TaskListActivity : AppCompatActivity() {
+
     private lateinit var taskDao: TaskDao
     private lateinit var settingsManager: SettingsManager
     private lateinit var adapter: TaskAdapter
     private lateinit var taskListView: ListView
     private lateinit var emptyText: TextView
+    private var currentTasks: List<Task> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,32 +42,31 @@ class TaskListActivity : AppCompatActivity() {
         taskListView = findViewById(R.id.taskListView)
         emptyText = findViewById(R.id.emptyText)
         val addTaskButton = findViewById<Button>(R.id.addTaskButton)
+        val assistantButton = findViewById<Button>(R.id.assistantButton)
         val settingsButton = findViewById<Button>(R.id.settingsButton)
-        val openDashboardButton = findViewById<Button>(R.id.openDashboardButton)
+        val flutterDashboardButton = findViewById<Button>(R.id.flutterDashboardButton)
 
         adapter = TaskAdapter(
             context = this,
-            onDeleteClick = { task -> deleteTask(task) },
+            onDeleteClick = ::deleteTask,
             onShareClick = { task -> ShareHelper.shareTask(this, task) },
-            onDoneChange = { task, isDone -> updateDone(task, isDone) }
+            onDoneChange = ::updateDone
         )
         taskListView.adapter = adapter
-
         taskListView.setOnItemClickListener { _, _, position, _ ->
-            val task = adapter.getItem(position)
-            val intent = Intent(this, AddEditTaskActivity::class.java)
-            intent.putExtra(AddEditTaskActivity.EXTRA_TASK_ID, task.id)
-            startActivity(intent)
+            openTask(adapter.getItem(position))
         }
 
         addTaskButton.setOnClickListener {
             openTaskEditor(AddEditTaskActivity.NEW_TASK_ID)
         }
-        settingsButton.setOnClickListener {
-            val intent = Intent(this, SettingsActivity::class.java)
-            startActivity(intent)
+        assistantButton.setOnClickListener {
+            startActivity(Intent(this, AgentActivity::class.java))
         }
-        openDashboardButton.setOnClickListener {
+        settingsButton.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        flutterDashboardButton.setOnClickListener {
             openFlutterDashboard()
         }
     }
@@ -76,102 +76,86 @@ class TaskListActivity : AppCompatActivity() {
         loadTasks()
     }
 
-    private fun openTaskEditor(taskId: Int) {
-        val intent = Intent(this, AddEditTaskActivity::class.java)
-        intent.putExtra(AddEditTaskActivity.EXTRA_TASK_ID, taskId)
-        startActivity(intent)
-    }
-
     private fun loadTasks() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val tasks = taskDao.getAllTasks()
+        lifecycleScope.launch {
+            val tasks = withContext(Dispatchers.IO) {
+                taskDao.getAllTasks()
+            }
             val sortedTasks = if (settingsManager.getSortOrder() == SettingsManager.SORT_TITLE) {
-                tasks.sortedBy {task -> task.title.lowercase()}
+                tasks.sortedBy { it.title.lowercase() }
+            } else {
+                tasks.sortedBy { it.deadline }
             }
-            else {
-                tasks.sortedBy {task -> task.deadline}
-            }
-            withContext(Dispatchers.Main) {
-                adapter.updateTasks(sortedTasks)
-                if (sortedTasks.isEmpty()) {
-                    emptyText.visibility = View.VISIBLE
-                }
-                else {
-                    emptyText.visibility = View.GONE
-                }
-            }
+            currentTasks = sortedTasks
+            adapter.updateTasks(sortedTasks)
+            emptyText.visibility = if (sortedTasks.isEmpty()) View.VISIBLE else View.GONE
         }
     }
 
+    private fun openTask(task: Task) {
+        openTaskEditor(task.id)
+    }
+
+    private fun openTaskEditor(taskId: Int) {
+        startActivity(
+            Intent(this, AddEditTaskActivity::class.java)
+                .putExtra(AddEditTaskActivity.EXTRA_TASK_ID, taskId)
+        )
+    }
+
     private fun deleteTask(task: Task) {
-        lifecycleScope.launch(Dispatchers.IO) {
-            taskDao.delete(task)
-            withContext(Dispatchers.Main) {
-                Toast.makeText(applicationContext, R.string.task_deleted, Toast.LENGTH_SHORT).show()
-                loadTasks()
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                taskDao.delete(task)
             }
+            Toast.makeText(this@TaskListActivity, R.string.task_deleted, Toast.LENGTH_SHORT).show()
+            loadTasks()
         }
     }
 
     private fun updateDone(task: Task, isDone: Boolean) {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val updatedTask = Task(
-                id = task.id,
-                title = task.title,
-                description = task.description,
-                deadline = task.deadline,
-                isDone = isDone
-            )
-            taskDao.update(updatedTask)
-            withContext(Dispatchers.Main) {
-                loadTasks()
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                taskDao.update(task.copy(isDone = isDone))
             }
+            loadTasks()
         }
     }
 
     private fun openFlutterDashboard() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val tasks = taskDao.getAllTasks()
-            val stats = calculateDashboardStats(tasks)
-            withContext(Dispatchers.Main) {
-                launchFlutterDashboard(stats)
+        lifecycleScope.launch {
+            val tasks = withContext(Dispatchers.IO) {
+                taskDao.getAllTasks()
             }
-        }
-    }
+            val todayStart = startOfToday()
+            val tomorrowStart = todayStart + DAY_MILLIS
+            val total = tasks.size
+            val completed = tasks.count { it.isDone }
+            val pending = total - completed
+            val dueToday = tasks.count { !it.isDone && it.deadline in todayStart until tomorrowStart }
+            val overdue = tasks.count { !it.isDone && it.deadline < todayStart }
 
-    private fun calculateDashboardStats(tasks: List<Task>): DashboardStats {
-        val todayStart = startOfToday()
-        val total = tasks.size
-        val completed = tasks.count { it.isDone }
-        val pending = total - completed
-        val dueToday = tasks.count { !it.isDone && it.deadline == todayStart }
-        val overdue = tasks.count { !it.isDone && it.deadline < todayStart }
-        return DashboardStats(
-            total = total,
-            completed = completed,
-            pending = pending,
-            dueToday = dueToday,
-            overdue = overdue
-        )
-    }
+            val launchIntent = packageManager.getLaunchIntentForPackage(FLUTTER_PACKAGE)
+                ?: Intent(Intent.ACTION_MAIN).setClassName(FLUTTER_PACKAGE, FLUTTER_ACTIVITY)
 
-    private fun launchFlutterDashboard(stats: DashboardStats) {
-        val launchIntent = packageManager.getLaunchIntentForPackage(FLUTTER_PACKAGE)
-        if (launchIntent == null) {
-            Toast.makeText(this, R.string.flutter_app_not_found, Toast.LENGTH_SHORT).show()
-            return
-        }
+            launchIntent.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(EXTRA_TOTAL_TASKS, total)
+                putExtra(EXTRA_COMPLETED_TASKS, completed)
+                putExtra(EXTRA_PENDING_TASKS, pending)
+                putExtra(EXTRA_DUE_TODAY_TASKS, dueToday)
+                putExtra(EXTRA_OVERDUE_TASKS, overdue)
+            }
 
-        launchIntent.putExtra(EXTRA_TOTAL_TASKS, stats.total)
-        launchIntent.putExtra(EXTRA_COMPLETED_TASKS, stats.completed)
-        launchIntent.putExtra(EXTRA_PENDING_TASKS, stats.pending)
-        launchIntent.putExtra(EXTRA_DUE_TODAY_TASKS, stats.dueToday)
-        launchIntent.putExtra(EXTRA_OVERDUE_TASKS, stats.overdue)
-
-        try {
-            startActivity(launchIntent)
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, R.string.flutter_app_not_found, Toast.LENGTH_SHORT).show()
+            try {
+                startActivity(launchIntent)
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this@TaskListActivity,
+                    R.string.flutter_app_not_found,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -182,16 +166,10 @@ class TaskListActivity : AppCompatActivity() {
         set(Calendar.MILLISECOND, 0)
     }.timeInMillis
 
-    private data class DashboardStats(
-        val total: Int,
-        val completed: Int,
-        val pending: Int,
-        val dueToday: Int,
-        val overdue: Int
-    )
-
     companion object {
+        private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
         private const val FLUTTER_PACKAGE = "com.example.study_planner_flutter"
+        private const val FLUTTER_ACTIVITY = "com.example.study_planner_flutter.MainActivity"
         private const val EXTRA_TOTAL_TASKS = "total_tasks"
         private const val EXTRA_COMPLETED_TASKS = "completed_tasks"
         private const val EXTRA_PENDING_TASKS = "pending_tasks"
